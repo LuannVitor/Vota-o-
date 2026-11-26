@@ -74,7 +74,7 @@ select{width:100%;box-sizing:border-box;padding:12px 14px;border:1.5px solid var
 </div>
 <div id="vote" class="card" hidden>
   <h2 id="hi"></h2>
-  <div class="lead" id="ld"></div>
+  <p class="lead" id="ld"></p>
   <input id="q" type="text" placeholder="Buscar colega pelo nome…" autocomplete="off">
   <select id="cg"></select>
   <div id="cnt" class="mu"></div>
@@ -107,13 +107,10 @@ select{width:100%;box-sizing:border-box;padding:12px 14px;border:1.5px solid var
     <div id="am" class="mu" style="margin-top:8px"></div>
     <h2 style="margin-top:18px">Resultado por setor</h2>
     <button id="rf">Atualizar resultado</button>
-    <select id="sf" hidden style="margin-top:10px"></select>
-    <button id="xl" class="p" hidden>Baixar Excel</button>
     <div id="rs" style="margin-top:10px"></div>
   </div>
 </div>
 </main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -174,7 +171,7 @@ async function drawClaim() {
     if ($("cq").value.trim() !== q || cpfStep) return;
     if (!r.length) { box.append(el("div", "mu", "Nenhum nome encontrado. Confira a digitação.")); return; }
     r.forEach(x => {
-      const p = {m: x.matricula, n: x.nome, c: x.cargo, d: x.setor, f: x.foto || x.f};
+      const p = {m: x.matricula, n: x.nome, c: x.cargo, d: x.setor};
       const row = el("div", "row"), l = el("div"); l.append(el("div", "", p.n), el("div", "mu", p.c || p.d || ""));
       row.append(avatar(p, true), l, Object.assign(el("button", "p", "Sou eu"), {onclick: () => askMat(p)}));
       box.append(row);
@@ -208,9 +205,7 @@ function askMat(p) {
 
 function drawVote() {
   $("hi").textContent = "Olá, " + first(me.n) + "!";
-  const ol = el("ol"); ol.style.cssText = "margin:6px 0 0;padding-left:22px";
-  ["Clique bem acima da foto do colega que você quer reconhecer,", "Depois, em “Confirmar voto”", "Parabéns pela participação!"].forEach(t => ol.append(el("li", "", t)));
-  $("ld").replaceChildren(...(escopo === "setor" ? [el("div", "", "Setor " + setor + " - " + pessoas.length + " colegas")] : []), ol);
+  $("ld").textContent = (escopo === "setor" ? "Setor " + setor + " · " + pessoas.length + " colegas. " : "") + "Toque no colega que você quer reconhecer e confirme no final da tela.";
   const sl = $("cg"); sl.hidden = escopo === "setor";
   if (sl.dataset.n !== String(pessoas.length)) {
     const cs = [...new Set(pessoas.map(p => p.c).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt"));
@@ -254,56 +249,21 @@ async function saveCfg(p) {
   try { await api("/rest/v1/config?id=eq.1", {method: "PATCH", auth: tok, body: p}); $("am").textContent = "Salvo."; await loadCfg(); showPanel(); }
   catch (e) { $("am").textContent = "Erro ao salvar (entre novamente se a sessão expirou): " + errTxt(e); }
 }
-let resData = null;
-const setoresOrd = () => Object.keys(resData.groups).sort((a, b) => a.localeCompare(b, "pt"));
 async function loadResults() {
   const rs = $("rs"); rs.textContent = "Carregando…";
   try {
     const [vs, ps] = await Promise.all([api("/rest/v1/votos?select=votante,escolhido&limit=10000", {auth: tok}), api("/rest/v1/pessoas?select=matricula,nome,setor&limit=10000", {auth: tok})]);
     const by = {}; ps.forEach(p => by[p.matricula] = p);
     const cnt = {}; vs.forEach(v => cnt[v.escolhido] = (cnt[v.escolhido] || 0) + 1);
+    rs.replaceChildren(el("div", "mu", "Já votaram: " + vs.length + " de " + ps.length + " funcionários"));
     const groups = {};
-    Object.entries(cnt).forEach(([m, c]) => { const p = by[m]; if (!p) return; const s = p.setor || "Sem setor"; (groups[s] = groups[s] || []).push({m: p.matricula, n: p.nome, s, c}); });
-    Object.values(groups).forEach(a => a.sort((x, y) => y.c - x.c || x.n.localeCompare(y.n, "pt")));
-    resData = {groups, voted: vs.length, total: ps.length};
-    const sf = $("sf"), prev = sf.value;
-    sf.replaceChildren(new Option("Todos os setores", "")); setoresOrd().forEach(s => sf.append(new Option(s, s)));
-    sf.value = groups[prev] ? prev : "";
-    sf.hidden = false; $("xl").hidden = false;
-    drawResults();
+    Object.entries(cnt).forEach(([m, c]) => { const p = by[m]; if (!p) return; const s = p.setor || "Sem setor"; (groups[s] = groups[s] || []).push([p.nome, c]); });
+    Object.keys(groups).sort((a, b) => a.localeCompare(b, "pt")).forEach(s => {
+      const rows = groups[s].sort((a, b) => b[1] - a[1]), max = rows[0][1];
+      const h = el("div", "", s); h.style.cssText = "font-weight:700;margin:16px 0 6px"; rs.append(h);
+      rows.slice(0, 10).forEach(([n, c]) => { const r = el("div", "rr"), b = el("div", "b"); b.append(el("div", "", n + " — " + c + (c === 1 ? " voto" : " votos"))); const bar = el("div", "bar"); bar.style.width = (c / max * 100) + "%"; b.append(bar); r.append(b); rs.append(r); });
+    });
   } catch (e) { rs.textContent = "Erro ao ler votos (entre novamente se a sessão expirou): " + errTxt(e); }
-}
-function drawResults() {
-  const rs = $("rs"); if (!resData) return;
-  const sel = $("sf").value, keys = sel ? [sel] : setoresOrd();
-  rs.replaceChildren(el("div", "mu", "Já votaram: " + resData.voted + " de " + resData.total + " funcionários"));
-  keys.forEach(s => {
-    const rows = resData.groups[s], max = rows[0].c;
-    const h = el("div", "", s); h.style.cssText = "font-weight:700;margin:16px 0 6px"; rs.append(h);
-    (sel ? rows : rows.slice(0, 10)).forEach(r => { const row = el("div", "rr"), b = el("div", "b"); b.append(el("div", "", r.n + " — " + r.c + (r.c === 1 ? " voto" : " votos"))); const bar = el("div", "bar"); bar.style.width = (r.c / max * 100) + "%"; b.append(bar); row.append(b); rs.append(row); });
-  });
-}
-function exportExcel() {
-  if (!resData) return;
-  const sel = $("sf").value, keys = sel ? [sel] : setoresOrd();
-  const rowsOf = s => resData.groups[s].map((r, i) => ({"Posição": i + 1, "Setor": r.s, "Matrícula": r.m, "Nome": r.n, "Votos": r.c}));
-  const all = keys.flatMap(rowsOf);
-  if (!all.length) { $("rs").prepend(el("div", "mu bad", "Ainda não há votos para exportar.")); return; }
-  const stamp = new Date().toISOString().slice(0, 10);
-  const slug = t => norm(t).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const nome = "resultado-votacao" + (sel ? "-" + slug(sel) : "") + "-" + stamp;
-  if (window.XLSX) {
-    const wb = XLSX.utils.book_new(), usados = new Set();
-    const mk = rows => { const ws = XLSX.utils.json_to_sheet(rows); ws["!cols"] = [{wch: 9}, {wch: 28}, {wch: 12}, {wch: 42}, {wch: 8}]; return ws; };
-    const aba = t => { let b = t.replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 28) || "Setor", n = b, i = 2; while (usados.has(n.toLowerCase())) n = b + " " + i++; usados.add(n.toLowerCase()); return n; };
-    XLSX.utils.book_append_sheet(wb, mk(all), aba(sel ? sel : "Geral"));
-    if (!sel) keys.forEach(s => XLSX.utils.book_append_sheet(wb, mk(rowsOf(s)), aba(s)));
-    XLSX.writeFile(wb, nome + ".xlsx");
-  } else {
-    const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-    const csv = "\ufeff" + ["Posição", "Setor", "Matrícula", "Nome", "Votos"].map(q).join(";") + "\n" + all.map(r => Object.values(r).map(q).join(";")).join("\n");
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"})); a.download = nome + ".csv"; a.click();
-  }
 }
 
 function init() {
@@ -328,12 +288,13 @@ function init() {
   $("sv").onclick = () => saveCfg({titulo: $("ti").value, pergunta: $("qu").value});
   $("tg").onclick = () => saveCfg({aberta: !cfg.open});
   $("rf").onclick = loadResults;
-  $("sf").onchange = drawResults;
-  $("xl").onclick = exportExcel;
   window.addEventListener("hashchange", drawAll);
   loadCfg(); setInterval(loadCfg, 30000);
 }
 init();
 </script>
+</body>
+</html>
+
 </body>
 </html>
